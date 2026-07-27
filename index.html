@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kurve — Achtung, die Kurve! Reimagined</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ============ SCREEN: MAIN MENU ============ -->
+  <section id="screen-menu" class="screen active">
+    <div class="menu-box">
+      <h1 class="logo">ACHTUNG<span class="logo-sub">die Kurve</span></h1>
+      <p class="tagline">claudeslop.</p>
+
+      <div class="menu-actions">
+        <button id="btn-goto-join" class="btn btn-primary">Play</button>
+        <button id="btn-goto-rules" class="btn btn-ghost">How to Play</button>
+        <button id="btn-goto-settings" class="btn btn-ghost">Settings</button>
+      </div>
+
+      <div class="menu-footer">
+        <label class="mode-toggle">
+          <input type="checkbox" id="chk-arcade-mode" checked>
+          <span>Arcade Mode (Power-Ups)</span>
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ SCREEN: RULES ============ -->
+  <section id="screen-rules" class="screen">
+    <div class="menu-box wide">
+      <h2>How to Play</h2>
+      <ul class="rules-list">
+        <li>Your curve moves forward automatically. Steer <b>left</b> and <b>right</b> only — you cannot stop or speed up on your own.</li>
+        <li>You leave a solid trail behind you. Touch <b>any</b> trail — yours, or an opponent's — or the outer wall, and you're eliminated.</li>
+        <li>Small random gaps appear in your trail so opponents (and you) can occasionally cross a line.</li>
+        <li>Last curve standing wins the round. Play multiple rounds to crown a champion.</li>
+        <li><b>Arcade Mode:</b> power-up orbs spawn on the field. Ride over one to trigger it.
+          <ul class="powerup-legend">
+            <li><span class="chip chip-self"></span> Green — affects only you</li>
+            <li><span class="chip chip-enemy"></span> Red — affects your opponents</li>
+            <li><span class="chip chip-global"></span> Blue — affects everyone</li>
+          </ul>
+        </li>
+      </ul>
+      <button class="btn btn-primary" id="btn-rules-back">Back</button>
+    </div>
+  </section>
+
+  <!-- ============ SCREEN: SETTINGS ============ -->
+  <section id="screen-settings" class="screen">
+    <div class="menu-box wide">
+      <h2>Settings</h2>
+      <p class="hint">Changes apply the next time you start a match.</p>
+
+      <div class="settings-list">
+        <div class="settings-row">
+          <label for="setting-arena-width">Arena Width</label>
+          <input type="range" id="setting-arena-width" class="settings-slider">
+          <span class="settings-value" id="setting-arena-width-value"></span>
+        </div>
+
+        <div class="settings-row">
+          <label for="setting-arena-height">Arena Height</label>
+          <input type="range" id="setting-arena-height" class="settings-slider">
+          <span class="settings-value" id="setting-arena-height-value"></span>
+        </div>
+
+        <div class="settings-row">
+          <label for="setting-speed">Curve Speed</label>
+          <input type="range" id="setting-speed" class="settings-slider">
+          <span class="settings-value" id="setting-speed-value"></span>
+        </div>
+
+        <div class="settings-row">
+          <label for="setting-powerup-rate">Power-Up Drop Rate</label>
+          <input type="range" id="setting-powerup-rate" class="settings-slider">
+          <span class="settings-value" id="setting-powerup-rate-value"></span>
+        </div>
+      </div>
+
+      <div class="join-actions join-actions-main">
+        <button id="btn-settings-reset" class="btn btn-ghost">Reset to Defaults</button>
+        <button id="btn-settings-back" class="btn btn-primary">Back</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ SCREEN: JOIN / SETUP ============ -->
+  <section id="screen-join" class="screen">
+    <div class="menu-box wide">
+      <h2>Player Setup</h2>
+      <p class="hint">Click a key field, then press the key you want to bind. 2–3 players.</p>
+
+      <div id="player-slots"></div>
+
+      <div class="join-actions">
+        <button id="btn-add-player" class="btn btn-ghost">+ Add Player</button>
+        <button id="btn-remove-player" class="btn btn-ghost">− Remove Player</button>
+      </div>
+
+      <div class="join-actions join-actions-main">
+        <button id="btn-back-menu" class="btn btn-ghost">Back</button>
+        <button id="btn-start-game" class="btn btn-primary">Start Game</button>
+      </div>
+
+      <p id="join-error" class="join-error"></p>
+    </div>
+  </section>
+
+  <!-- ============ SCREEN: GAME ============ -->
+  <section id="screen-game" class="screen">
+    <div id="game-hud">
+      <div id="hud-scores"></div>
+      <div id="hud-round">Round <span id="hud-round-num">1</span></div>
+      <button id="btn-quit-game" class="btn btn-ghost btn-small">Quit</button>
+    </div>
+    <div id="canvas-wrap">
+      <canvas id="game-canvas"></canvas>
+      <div id="round-banner"></div>
+    </div>
+  </section>
+
+  <!-- ============ SCREEN: MATCH OVER ============ -->
+  <section id="screen-gameover" class="screen">
+    <div class="menu-box">
+      <h2 id="winner-title">We have a champion!</h2>
+      <div id="final-scores"></div>
+      <div class="menu-actions">
+        <button id="btn-rematch" class="btn btn-primary">Rematch</button>
+        <button id="btn-to-menu" class="btn btn-ghost">Main Menu</button>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/powerups.js"></script>
+<script src="js/input.js"></script>
+<script src="js/game.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
