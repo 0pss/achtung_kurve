@@ -278,5 +278,84 @@ function stepGame(game, seconds, stepSize = 1 / 60) {
   assert(p1.score === 1, 'TEST9: winner score should increment by 1');
 }
 
+// ============================================================
+// TEST 10: Regression — a trail-width powerup must NOT retroactively
+// change the collision hitbox of trail drawn BEFORE it was picked up.
+// (Root cause of a real bug: thick_trail applied to an opponent used to
+// widen the collision threshold for that opponent's ENTIRE trail history,
+// including segments drawn long before the pickup, which could kill a
+// player standing at a position that was perfectly safe when that trail
+// was actually laid down.)
+// ============================================================
+{
+  const pA = new Player(0, 'A', '#ff0000', { left: 'q', right: 'e' });
+  const pB = new Player(1, 'B', '#00ff00', { left: 'u', right: 'o' });
+  const canvas = makeFakeCanvas();
+  const game = new Game(canvas, [pA, pB], true);
+  global.__fakeNow = 0;
+  game.startRound();
+
+  // B has an existing horizontal trail segment drawn at default width
+  pB.trail = [{ points: [{ x: 100, y: 300 }, { x: 500, y: 300 }], gap: false, lineWidth: pB.lineWidth }];
+  pB.currentSegment = pB.trail[0];
+  pB.x = 500; pB.y = 300; pB.aliveSince = global.__fakeNow - 5000;
+
+  // A stands 7px from that trail -- safe for the ORIGINAL width (4),
+  // would only be unsafe if that old segment's hitbox grew afterward
+  pA.x = 300; pA.y = 293;
+  pA.heading = 0;
+  pA.aliveSince = global.__fakeNow - 5000;
+
+  const thickType = getPowerupById('thick_trail'); // enemy category, widens B
+  game._applyPowerup(pA, thickType);
+
+  assert(pB.trail[0].lineWidth === CONFIG.LINE_WIDTH, 'TEST10: B\'s pre-existing segment should keep its original locked-in width after the pickup');
+  assert(pB.lineWidth > CONFIG.LINE_WIDTH, 'TEST10 setup sanity: B\'s current/live width should now be thicker (affects only future trail)');
+
+  game._checkCollisions(global.__fakeNow);
+  assert(pA.alive, 'TEST10: A should NOT die from B\'s pre-pickup trail just because B\'s trail was thickened afterward');
+}
+
+// ============================================================
+// TEST 11: A trail-width change should split the current segment, so the
+// OLD portion keeps the old width and a NEW segment starts at the new
+// width -- verifying the render-side symmetric fix (segments drawn before
+// vs after a pickup are visually/physically distinct).
+// ============================================================
+{
+  const p1 = new Player(0, 'A', '#ff0000', { left: 'q', right: 'e' });
+  const p2 = new Player(1, 'B', '#00ff00', { left: 'u', right: 'o' });
+  const canvas = makeFakeCanvas();
+  const game = new Game(canvas, [p1, p2], true);
+  global.__fakeNow = 0;
+  game.startRound();
+  p1.ghostWalls = true;  // isolate from incidental wall deaths while accumulating trail
+  p1.ghostTrails = true; // isolate from any incidental trail collision during the long expiry wait below
+  p2.ghostWalls = true;  // p2 must ALSO be isolated -- otherwise p2 eventually hits a wall in the
+  p2.ghostTrails = true; // background, ending the round early and silently truncating the wait below
+  stepGame(game, 1); // accumulate some trail at the default width
+
+  const segCountBefore = p1.trail.length;
+  const widthBefore = p1.currentSegment.lineWidth;
+
+  const thinType = getPowerupById('thin_trail'); // self category
+  game._applyPowerup(p1, thinType);
+
+  assert(p1.trail.length === segCountBefore + 1, 'TEST11: applying a width-changing powerup should start a new segment (split point)');
+  assert(p1.trail[p1.trail.length - 2].lineWidth === widthBefore, 'TEST11: the segment drawn BEFORE the pickup should keep its original width');
+  assert(p1.currentSegment.lineWidth < widthBefore, 'TEST11: the new segment drawn AFTER the pickup should use the new (thinner) width');
+
+  // Now trigger expiry directly and deterministically (rather than waiting
+  // out the full real duration, which is long enough for unrelated natural
+  // gap timers to also fire and create their own segments in the meantime,
+  // making an exact segment-count assertion unreliable)
+  const segCountBeforeExpiry = p1.trail.length;
+  const expiresAt = p1.activeEffects[0].expiresAt;
+  game._updatePlayerEffects(p1, expiresAt + 1);
+
+  assert(p1.trail.length === segCountBeforeExpiry + 1, 'TEST11: effect expiry should also split the segment (revert side of the same fix)');
+  assert(p1.currentSegment.lineWidth === CONFIG.LINE_WIDTH, 'TEST11: after expiry, the newest segment should be back to the default width');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

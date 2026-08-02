@@ -43,10 +43,11 @@ class Player {
     this.x = x;
     this.y = y;
     this.heading = heading;
-    this.trail = [];
-    this.currentSegment = { points: [{ x, y }], gap: false };
-    this.trail.push(this.currentSegment);
 
+    // Reset modifiers BEFORE creating the initial trail segment below, so
+    // that segment snapshots the correct default lineWidth (previously this
+    // ran in the opposite order, so a fresh round's first segment could
+    // briefly inherit a stale lineWidthMult left over from the prior round).
     this.speedMult = 1;
     this.turnRateMult = 1;
     this.lineWidthMult = 1;
@@ -56,6 +57,10 @@ class Player {
     this.inverted = false;
     this.gapFrequencyMult = 1;
     this.activeEffects = [];
+
+    this.trail = [];
+    this.currentSegment = { points: [{ x, y }], gap: false, lineWidth: this.lineWidth };
+    this.trail.push(this.currentSegment);
 
     this.gapTimer = randRange(CONFIG.GAP_MIN_INTERVAL, CONFIG.GAP_MAX_INTERVAL);
     this.gapActive = false;
@@ -180,12 +185,28 @@ class Game {
     const stillActive = [];
     for (const effect of player.activeEffects) {
       if (effect.expiresAt !== null && now >= effect.expiresAt) {
+        const widthBefore = player.lineWidth;
         effect.type.revert(player);
+        if (player.lineWidth !== widthBefore) {
+          this._startNewTrailSegment(player);
+        }
       } else {
         stillActive.push(effect);
       }
     }
     player.activeEffects = stillActive;
+  }
+
+  // Closes the player's current trail segment (if one is actively being
+  // drawn) and starts a fresh one, snapshotting the CURRENT lineWidth.
+  // Called whenever a lineWidthMult-changing effect is applied or expires,
+  // so trail-width powerups only ever affect newly-drawn line going
+  // forward — never retroactively resizing (visually or for collision
+  // purposes) trail that's already on the field.
+  _startNewTrailSegment(player) {
+    if (player.gapActive) return; // nothing is being actively drawn right now; the segment created when the gap closes already reads the current width at that time
+    player.currentSegment = { points: [{ x: player.x, y: player.y }], gap: false, lineWidth: player.lineWidth };
+    player.trail.push(player.currentSegment);
   }
 
   _updatePlayerMovement(player, dt, now) {
@@ -212,8 +233,9 @@ class Game {
       player.gapRemaining -= dt;
       if (player.gapRemaining <= 0) {
         player.gapActive = false;
-        // Start a new solid segment
-        player.currentSegment = { points: [{ x: player.x, y: player.y }], gap: false };
+        // Start a new solid segment, snapshotting the width as of right now
+        // (picks up any change that happened while the gap was open)
+        player.currentSegment = { points: [{ x: player.x, y: player.y }], gap: false, lineWidth: player.lineWidth };
         player.trail.push(player.currentSegment);
         player.gapTimer = randRange(CONFIG.GAP_MIN_INTERVAL, CONFIG.GAP_MAX_INTERVAL) / player.gapFrequencyMult;
       }
@@ -284,7 +306,11 @@ class Game {
     }
 
     for (const target of targets) {
+      const widthBefore = target.lineWidth;
       type.apply(target, this);
+      if (target.lineWidth !== widthBefore) {
+        this._startNewTrailSegment(target);
+      }
       if (type.duration > 0) {
         // Remove any prior effect of the same id first so durations don't stack weirdly
         target.activeEffects = target.activeEffects.filter(e => e.type.id !== type.id);
@@ -305,7 +331,7 @@ class Game {
     for (const p of this.players) {
       if (!p.alive) continue;
       p.trail = [];
-      p.currentSegment = { points: [{ x: p.x, y: p.y }], gap: false };
+      p.currentSegment = { points: [{ x: p.x, y: p.y }], gap: false, lineWidth: p.lineWidth };
       p.trail.push(p.currentSegment);
     }
   }
@@ -344,12 +370,18 @@ class Game {
           const isOwnCurrentSegment = (other === p && segment === p.currentSegment);
           const skipFromEnd = isOwnCurrentSegment ? 6 : 0; // ignore last few points of own live segment
           const upperBound = pts.length - 1 - skipFromEnd;
+          // Use the width THIS segment was actually drawn at, not other's
+          // current live width — otherwise a thick_trail/thin_trail pickup
+          // would retroactively resize the collision hitbox of trail drawn
+          // before the pickup, which could kill (or spare) a player based
+          // on width changes that happened after they were already past
+          // that point on the field.
+          const segLineWidth = segment.lineWidth !== undefined ? segment.lineWidth : CONFIG.LINE_WIDTH;
+          const threshold = collideR + segLineWidth / 2;
 
           for (let i = 0; i < upperBound; i++) {
             const a = pts[i];
             const b = pts[i + 1];
-            const otherLineWidth = other.lineWidth;
-            const threshold = collideR + otherLineWidth / 2;
             if (distToSegmentSq(headX, headY, a.x, a.y, b.x, b.y) <= threshold * threshold) {
               hit = true;
               break;
@@ -420,10 +452,14 @@ class Game {
       ctx.lineJoin = 'round';
       ctx.shadowColor = p.color;
       ctx.shadowBlur = 6;
-      ctx.lineWidth = p.lineWidth;
 
       for (const segment of p.trail) {
         if (segment.gap || segment.points.length < 2) continue;
+        // Each segment renders at the width it was actually drawn with,
+        // not the player's current width — otherwise a trail-width powerup
+        // would visually resize the entire trail history, not just what's
+        // drawn after picking it up.
+        ctx.lineWidth = segment.lineWidth !== undefined ? segment.lineWidth : CONFIG.LINE_WIDTH;
         ctx.beginPath();
         ctx.moveTo(segment.points[0].x, segment.points[0].y);
         for (let i = 1; i < segment.points.length; i++) {
