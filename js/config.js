@@ -28,7 +28,7 @@ const CONFIG = {
   POWERUP_SPAWN_MIN_INTERVAL: 4,   // seconds
   POWERUP_SPAWN_MAX_INTERVAL: 8,
   POWERUP_RADIUS: 17,        // bumped up from 13 to match the larger arena and give icons more room
-  POWERUP_MAX_ON_FIELD: 4,
+  POWERUP_MAX_ON_FIELD: 20,
   POWERUP_DURATION: 7,      // default seconds an effect lasts, unless overridden per-effect
   POWERUP_POPUP_LIFETIME: 1300, // ms a "Speed Up!" style pickup label stays on screen
 
@@ -50,8 +50,8 @@ const CONFIG = {
     { left: 'j',          right: 'l' }
   ],
 
-  MIN_PLAYERS: 2,
-  MAX_PLAYERS: 3
+  MIN_PLAYERS: 1,
+  MAX_PLAYERS: 4
 };
 
 // ============================================================

@@ -35,6 +35,12 @@ class Player {
     this.gapActive = false;
     this.gapRemaining = 0;
 
+    this.thinStack = 0;   // number of active thin_trail stacks
+    this.thickStack = 0;  // number of active thick_trail stacks
+    this.speedUpStack = 0;
+    this.speedDownStack = 0;
+    this.gapFreqStack = 0;
+
     this.aliveSince = 0; // performance.now() timestamp when round started / respawned
   }
 
@@ -65,6 +71,12 @@ class Player {
     this.gapTimer = randRange(CONFIG.GAP_MIN_INTERVAL, CONFIG.GAP_MAX_INTERVAL);
     this.gapActive = false;
     this.gapRemaining = 0;
+
+    this.thinStack = 0;
+    this.thickStack = 0;
+    this.speedUpStack = 0;
+    this.speedDownStack = 0;
+    this.gapFreqStack = 0;
 
     this.aliveSince = performance.now();
   }
@@ -146,20 +158,20 @@ class Game {
     if (this._rafId) cancelAnimationFrame(this._rafId);
   }
 
-  _loop(timestamp) {
-    if (!this.running) return;
-    if (this.lastTime === null) this.lastTime = timestamp;
-    let dt = (timestamp - this.lastTime) / 1000;
-    dt = Math.min(dt, 0.05); // clamp to avoid huge steps on tab-switch lag
-    this.lastTime = timestamp;
+_loop(timestamp) {
+  if (!this.running) return;
+  if (this.lastTime === null) this.lastTime = timestamp;
+  let dt = (timestamp - this.lastTime) / 1000;
+  dt = Math.min(dt, 0.05);
+  this.lastTime = timestamp;
 
-    if (!this.roundOver) {
-      this._update(dt, timestamp);
-    }
-    this._render();
-
-    this._rafId = requestAnimationFrame(this._loop);
+  if (!this.roundOver) {
+    this._update(dt, timestamp);
   }
+  this._render(timestamp);   // <-- pass timestamp
+
+  this._rafId = requestAnimationFrame(this._loop);
+}
 
   _update(dt, now) {
     for (const p of this.players) {
@@ -180,22 +192,25 @@ class Game {
     }
   }
 
-  _updatePlayerEffects(player, now) {
-    if (player.activeEffects.length === 0) return;
-    const stillActive = [];
-    for (const effect of player.activeEffects) {
-      if (effect.expiresAt !== null && now >= effect.expiresAt) {
-        const widthBefore = player.lineWidth;
-        effect.type.revert(player);
-        if (player.lineWidth !== widthBefore) {
-          this._startNewTrailSegment(player);
-        }
-      } else {
-        stillActive.push(effect);
+_updatePlayerEffects(player, now) {
+  if (player.activeEffects.length === 0) return;
+  const stillActive = [];
+  for (const effect of player.activeEffects) {
+    if (effect.expiresAt !== null && now >= effect.expiresAt) {
+      const widthBefore = player.lineWidth;
+      effect.type.revert(player);
+      if (player.lineWidth !== widthBefore) {
+        this._closeCurrentSegment(player);
+        // Reset grace to avoid instant self‑collision when width reverts
+        player.aliveSince = performance.now();
+        //console.log(`[${player.name}] ${effect.type.id} expired, width ${widthBefore} → ${player.lineWidth}, grace reset`);
       }
+    } else {
+      stillActive.push(effect);
     }
-    player.activeEffects = stillActive;
   }
+  player.activeEffects = stillActive;
+}
 
   // Closes the player's current trail segment (if one is actively being
   // drawn) and starts a fresh one, snapshotting the CURRENT lineWidth.
@@ -203,58 +218,88 @@ class Game {
   // so trail-width powerups only ever affect newly-drawn line going
   // forward — never retroactively resizing (visually or for collision
   // purposes) trail that's already on the field.
-  _startNewTrailSegment(player) {
-    if (player.gapActive) return; // nothing is being actively drawn right now; the segment created when the gap closes already reads the current width at that time
-    player.currentSegment = { points: [{ x: player.x, y: player.y }], gap: false, lineWidth: player.lineWidth };
-    player.trail.push(player.currentSegment);
+_closeCurrentSegment(player) {
+    player.currentSegment = null;
+}
+
+_updatePlayerMovement(player, dt, now) {
+  const inGrace = (now - player.aliveSince) / 1000 < CONFIG.SPAWN_GRACE_PERIOD;
+
+  // --- Turn & movement ---
+  let turnDir = 0;
+  const leftHeld = InputManager.isDown(player.keys.left);
+  const rightHeld = InputManager.isDown(player.keys.right);
+  if (leftHeld && !rightHeld) turnDir = -1;
+  else if (rightHeld && !leftHeld) turnDir = 1;
+
+  if (player.inverted) turnDir *= -1;
+  if (player.straightLineLock) turnDir = 0;
+
+  player.heading += turnDir * CONFIG.TURN_RATE * player.turnRateMult * dt;
+
+  const speed = Settings.speed * player.speedMult;
+  player.x += Math.cos(player.heading) * speed * dt;
+  player.y += Math.sin(player.heading) * speed * dt;
+
+  // --- WRAP-AROUND when ghostWalls is active (with segment split) ---
+  if (player.ghostWalls) {
+    let wrapped = false;
+    // Wrap horizontally
+    if (player.x < 0) {
+      player.x += this.width;
+      wrapped = true;
+    } else if (player.x > this.width) {
+      player.x -= this.width;
+      wrapped = true;
+    }
+    // Wrap vertically
+    if (player.y < 0) {
+      player.y += this.height;
+      wrapped = true;
+    } else if (player.y > this.height) {
+      player.y -= this.height;
+      wrapped = true;
+    }
+    if (wrapped) {
+      // Close current segment so no line is drawn across the arena
+      this._closeCurrentSegment(player);
+      //console.log(`[${player.name}] Wrapped, segment closed`);
+    }
   }
 
-  _updatePlayerMovement(player, dt, now) {
-    const inGrace = (now - player.aliveSince) / 1000 < CONFIG.SPAWN_GRACE_PERIOD;
+  // --- Powerup pickup check (now after wrapping) ---
+  if (this.arcadeMode) {
+    this._checkPowerupPickup(player);
+  }
 
-    // Determine turn input
-    let turnDir = 0; // -1 left, +1 right
-    const leftHeld = InputManager.isDown(player.keys.left);
-    const rightHeld = InputManager.isDown(player.keys.right);
-    if (leftHeld && !rightHeld) turnDir = -1;
-    else if (rightHeld && !leftHeld) turnDir = 1;
-
-    if (player.inverted) turnDir *= -1;
-    if (player.straightLineLock) turnDir = 0;
-
-    player.heading += turnDir * CONFIG.TURN_RATE * player.turnRateMult * dt;
-
-    const speed = Settings.speed * player.speedMult;
-    player.x += Math.cos(player.heading) * speed * dt;
-    player.y += Math.sin(player.heading) * speed * dt;
-
-    // Gap timer logic
-    if (player.gapActive) {
-      player.gapRemaining -= dt;
-      if (player.gapRemaining <= 0) {
-        player.gapActive = false;
-        // Start a new solid segment, snapshotting the width as of right now
-        // (picks up any change that happened while the gap was open)
+  // --- Gap timer logic & point addition ---
+  if (player.gapActive) {
+    player.gapRemaining -= dt;
+    if (player.gapRemaining <= 0) {
+      player.gapActive = false;
+      // Start new segment with current width
+      player.currentSegment = { points: [{ x: player.x, y: player.y }], gap: false, lineWidth: player.lineWidth };
+      player.trail.push(player.currentSegment);
+      player.gapTimer = randRange(CONFIG.GAP_MIN_INTERVAL, CONFIG.GAP_MAX_INTERVAL) / player.gapFrequencyMult;
+    }
+  } else {
+    player.gapTimer -= dt;
+    if (player.gapTimer <= 0 && !inGrace) {
+      // Start a gap
+      player.gapActive = true;
+      player.gapRemaining = CONFIG.GAP_DURATION;
+      // Close current segment; no points added during gap
+    } else {
+      // Add point to current segment (or create a new one if it was closed)
+      if (player.currentSegment === null) {
         player.currentSegment = { points: [{ x: player.x, y: player.y }], gap: false, lineWidth: player.lineWidth };
         player.trail.push(player.currentSegment);
-        player.gapTimer = randRange(CONFIG.GAP_MIN_INTERVAL, CONFIG.GAP_MAX_INTERVAL) / player.gapFrequencyMult;
-      }
-    } else {
-      player.gapTimer -= dt;
-      if (player.gapTimer <= 0 && !inGrace) {
-        player.gapActive = true;
-        player.gapRemaining = CONFIG.GAP_DURATION;
-        // Close current segment; skip adding points while gapActive
       } else {
         player.currentSegment.points.push({ x: player.x, y: player.y });
       }
     }
-
-    // Powerup pickup check (even during grace period, no reason to block that)
-    if (this.arcadeMode) {
-      this._checkPowerupPickup(player);
-    }
   }
+}
 
   _updatePowerupSpawning(dt) {
     if (this.powerups.length >= CONFIG.POWERUP_MAX_ON_FIELD) return;
@@ -289,43 +334,45 @@ class Game {
     this.powerups = this.powerups.filter(o => !o.collected);
   }
 
-  _applyPowerup(picker, type) {
-    const now = performance.now();
-    const targets = [];
+_applyPowerup(picker, type) {
+  const now = performance.now();
+  const targets = [];
 
-    if (type.category === 'self') {
-      targets.push(picker);
-    } else if (type.category === 'enemy') {
-      for (const p of this.players) {
-        if (p !== picker && p.alive) targets.push(p);
-      }
-    } else if (type.category === 'global') {
-      for (const p of this.players) {
-        if (p.alive) targets.push(p);
-      }
+  if (type.category === 'self') {
+    targets.push(picker);
+  } else if (type.category === 'enemy') {
+    for (const p of this.players) {
+      if (p !== picker && p.alive) targets.push(p);
     }
-
-    for (const target of targets) {
-      const widthBefore = target.lineWidth;
-      type.apply(target, this);
-      if (target.lineWidth !== widthBefore) {
-        this._startNewTrailSegment(target);
-      }
-      if (type.duration > 0) {
-        // Remove any prior effect of the same id first so durations don't stack weirdly
-        target.activeEffects = target.activeEffects.filter(e => e.type.id !== type.id);
-        target.activeEffects.push(new ActiveEffect(type, target, now + type.duration * 1000));
-      }
+  } else if (type.category === 'global') {
+    for (const p of this.players) {
+      if (p.alive) targets.push(p);
     }
-
-    this.popups.push({
-      text: type.label,
-      color: powerupCategoryColor(type.category),
-      x: picker.x,
-      y: picker.y,
-      createdAt: now
-    });
   }
+
+  for (const target of targets) {
+    const widthBefore = target.lineWidth;
+    type.apply(target, this);
+    if (target.lineWidth !== widthBefore) {
+      // Close the current segment so new points go to a fresh segment
+      this._closeCurrentSegment(target);
+      // Reset grace to avoid immediate self‑collision with the old segment
+      target.aliveSince = performance.now();
+      //console.log(`[${target.name}] Width changed from ${widthBefore} to ${target.lineWidth}, grace reset`);
+    }
+    if (type.duration > 0) {
+  target.activeEffects.push(new ActiveEffect(type, target, now + type.duration * 1000));
+}
+  }
+
+  this.popups.push({
+    text: type.label,
+    color: powerupCategoryColor(type.category),
+    x: picker.x,
+    y: picker.y,
+    createdAt: now
+  });
+}
 
   clearAllTrails() {
     for (const p of this.players) {
@@ -417,144 +464,163 @@ class Game {
     }
   }
 
-  _render() {
-    const ctx = this.ctx;
-    ctx.clearRect(0, 0, this.width, this.height);
+  _render(now) {
+  const ctx = this.ctx;
+  ctx.clearRect(0, 0, this.width, this.height);
 
-    // Background grid (subtle)
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255,255,255,0.03)';
-    ctx.lineWidth = 1;
-    const gridSize = 40;
-    for (let x = 0; x <= this.width; x += gridSize) {
+  // Background grid (subtle)
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+  ctx.lineWidth = 1;
+  const gridSize = 40;
+  for (let x = 0; x <= this.width; x += gridSize) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, this.height);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= this.height; y += gridSize) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(this.width, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Border wall
+  ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(1.5, 1.5, this.width - 3, this.height - 3);
+
+  // --- Trails ---
+  for (const p of this.players) {
+    ctx.strokeStyle = p.color;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 6;
+
+    for (const segment of p.trail) {
+      if (segment.gap || segment.points.length < 2) continue;
+      ctx.lineWidth = segment.lineWidth !== undefined ? segment.lineWidth : CONFIG.LINE_WIDTH;
       ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, this.height);
+      ctx.moveTo(segment.points[0].x, segment.points[0].y);
+      for (let i = 1; i < segment.points.length; i++) {
+        ctx.lineTo(segment.points[i].x, segment.points[i].y);
+      }
       ctx.stroke();
     }
-    for (let y = 0; y <= this.height; y += gridSize) {
+  }
+  ctx.shadowBlur = 0;
+
+  // --- Heads ---
+  for (const p of this.players) {
+    if (!p.alive) continue;
+    ctx.beginPath();
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 10;
+    ctx.arc(p.x, p.y, p.lineWidth * 0.9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.shadowBlur = 0;
+
+  // --- Progress rings for active effects ---
+  for (const p of this.players) {
+    if (!p.alive) continue;
+    const headRadius = p.lineWidth * 0.9;
+    const baseRadius = headRadius + 6;
+    let index = 0;
+    for (const effect of p.activeEffects) {
+      // Skip if duration is zero (shouldn't happen, but safe)
+      if (effect.type.duration === 0) continue;
+      const fraction = (effect.expiresAt - now) / (effect.type.duration * 1000);
+      if (fraction <= 0) continue;
+      const radius = baseRadius + index * 8;
+      const color = powerupCategoryColor(effect.type.category);
+      ctx.save();
+      ctx.globalAlpha = 0.6;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(this.width, y);
+      // Start from top (-π/2) and draw clockwise up to fraction * 2π
+      ctx.arc(p.x, p.y, radius, -Math.PI / 2, -Math.PI / 2 + fraction * 2 * Math.PI);
+      ctx.stroke();
+      ctx.restore();
+      index++;
+    }
+  }
+
+  // --- Powerups ---
+  for (const orb of this.powerups) {
+    const pulse = 1 + 0.08 * Math.sin(now / 200 + orb.x);
+    const color = powerupCategoryColor(orb.type.category);
+    const displayR = orb.radius * pulse;
+
+    // Filled orb
+    ctx.save();
+    ctx.beginPath();
+    ctx.fillStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 14;
+    ctx.arc(orb.x, orb.y, displayR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Category ring
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    if (orb.type.category === 'self') {
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(orb.x, orb.y, displayR + 4, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (orb.type.category === 'enemy') {
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(orb.x, orb.y, displayR + 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(orb.x, orb.y, displayR + 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(orb.x, orb.y, displayR + 7, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.restore();
 
-    // Border wall
-    ctx.strokeStyle = 'rgba(255,255,255,0.15)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(1.5, 1.5, this.width - 3, this.height - 3);
+    // Hand-drawn icon
+    ctx.save();
+    orb.type.draw(ctx, orb.x, orb.y, orb.radius);
+    ctx.restore();
+  }
 
-    // Trails
-    for (const p of this.players) {
-      ctx.strokeStyle = p.color;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.shadowColor = p.color;
-      ctx.shadowBlur = 6;
+  // --- Popup labels ---
+  for (const popup of this.popups) {
+    const age = now - popup.createdAt;
+    const t = Math.min(1, age / CONFIG.POWERUP_POPUP_LIFETIME);
+    const alpha = 1 - t;
+    const riseY = popup.y - t * 40;
 
-      for (const segment of p.trail) {
-        if (segment.gap || segment.points.length < 2) continue;
-        // Each segment renders at the width it was actually drawn with,
-        // not the player's current width — otherwise a trail-width powerup
-        // would visually resize the entire trail history, not just what's
-        // drawn after picking it up.
-        ctx.lineWidth = segment.lineWidth !== undefined ? segment.lineWidth : CONFIG.LINE_WIDTH;
-        ctx.beginPath();
-        ctx.moveTo(segment.points[0].x, segment.points[0].y);
-        for (let i = 1; i < segment.points.length; i++) {
-          ctx.lineTo(segment.points[i].x, segment.points[i].y);
-        }
-        ctx.stroke();
-      }
-    }
-    ctx.shadowBlur = 0;
-
-    // Heads (only alive players)
-    for (const p of this.players) {
-      if (!p.alive) continue;
-      ctx.beginPath();
-      ctx.fillStyle = p.color;
-      ctx.shadowColor = p.color;
-      ctx.shadowBlur = 10;
-      ctx.arc(p.x, p.y, p.lineWidth * 0.9, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.shadowBlur = 0;
-
-    // Powerups
-    for (const orb of this.powerups) {
-      const pulse = 1 + 0.08 * Math.sin(performance.now() / 200 + orb.x);
-      const color = powerupCategoryColor(orb.type.category);
-      const displayR = orb.radius * pulse;
-
-      // Filled orb
-      ctx.save();
-      ctx.beginPath();
-      ctx.fillStyle = color;
-      ctx.shadowColor = color;
-      ctx.shadowBlur = 14;
-      ctx.arc(orb.x, orb.y, displayR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Category ring — shape-coded, not just color-coded, so the category
-      // (self/enemy/global) reads even at a glance or for colorblind players:
-      // self = single solid ring, enemy = dashed ring (alert-like), global = double ring
-      ctx.save();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-      if (orb.type.category === 'self') {
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(orb.x, orb.y, displayR + 4, 0, Math.PI * 2);
-        ctx.stroke();
-      } else if (orb.type.category === 'enemy') {
-        ctx.lineWidth = 2;
-        ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.arc(orb.x, orb.y, displayR + 4, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      } else {
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(orb.x, orb.y, displayR + 3, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(orb.x, orb.y, displayR + 7, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // Hand-drawn vector icon (see powerups.js) instead of a unicode glyph —
-      // guarantees a crisp, consistent, recognizable shape across all fonts/OSes
-      ctx.save();
-      orb.type.draw(ctx, orb.x, orb.y, orb.radius);
-      ctx.restore();
-    }
-
-    // Pickup feedback: floating label naming the effect, so recognition
-    // doesn't rely on the icon alone — it rises and fades over ~1.3s
-    for (const popup of this.popups) {
-      const age = performance.now() - popup.createdAt;
-      const t = Math.min(1, age / CONFIG.POWERUP_POPUP_LIFETIME);
-      const alpha = 1 - t;
-      const riseY = popup.y - t * 40;
-
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, alpha);
-      ctx.font = 'bold 15px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#05070b';
-      ctx.fillText(popup.text, popup.x + 1, riseY + 1);
-      ctx.fillStyle = popup.color;
-      ctx.fillText(popup.text, popup.x, riseY);
-      ctx.restore();
-    }
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, alpha);
+    ctx.font = 'bold 15px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#05070b';
+    ctx.fillText(popup.text, popup.x + 1, riseY + 1);
+    ctx.fillStyle = popup.color;
+    ctx.fillText(popup.text, popup.x, riseY);
+    ctx.restore();
   }
 }
+}
+
 
 // Squared distance from point (px,py) to segment (x1,y1)-(x2,y2)
 function distToSegmentSq(px, py, x1, y1, x2, y2) {
@@ -572,3 +638,4 @@ function distToSegmentSq(px, py, x1, y1, x2, y2) {
   const ddx = px - cx, ddy = py - cy;
   return ddx * ddx + ddy * ddy;
 }
+

@@ -188,8 +188,16 @@ const POWERUP_TYPES = [
     icon: '»',
     duration: 6,
     draw(ctx, x, y, r) { drawChevrons(ctx, x, y, r, 1); },
-    apply(player) { player.speedMult = 1.7; },
-    revert(player) { player.speedMult = 1; }
+    apply(player) {
+      player.speedMult *= 1.7;
+      player.speedUpStack = (player.speedUpStack || 0) + 1;
+    },
+    revert(player) {
+      if (player.speedUpStack > 0) {
+        player.speedMult /= 1.7;
+        player.speedUpStack--;
+      }
+    }
   },
   {
     id: 'speed_down',
@@ -198,8 +206,16 @@ const POWERUP_TYPES = [
     icon: '«',
     duration: 6,
     draw(ctx, x, y, r) { drawChevrons(ctx, x, y, r, -1); },
-    apply(player) { player.speedMult = 0.55; },
-    revert(player) { player.speedMult = 1; }
+    apply(player) {
+      player.speedMult *= 0.55;
+      player.speedDownStack = (player.speedDownStack || 0) + 1;
+    },
+    revert(player) {
+      if (player.speedDownStack > 0) {
+        player.speedMult /= 0.55;
+        player.speedDownStack--;
+      }
+    }
   },
   {
     id: 'turn_big',
@@ -242,16 +258,6 @@ const POWERUP_TYPES = [
     revert(player) { player.ghostWalls = false; }
   },
   {
-    id: 'straight_line',
-    category: 'enemy',
-    label: 'Straight Line Only',
-    icon: '—',
-    duration: 4,
-    draw(ctx, x, y, r) { drawHorizontalLine(ctx, x, y, r, false); },
-    apply(player) { player.straightLineLock = true; },
-    revert(player) { player.straightLineLock = false; }
-  },
-  {
     id: 'invert_controls',
     category: 'enemy',
     label: 'Invert Controls',
@@ -268,8 +274,17 @@ const POWERUP_TYPES = [
     icon: '┆',
     duration: 8,
     draw(ctx, x, y, r) { drawVerticalBar(ctx, x, y, r, Math.max(1.5, r * 0.08)); },
-    apply(player) { player.lineWidthMult = 0.45; },
-    revert(player) { player.lineWidthMult = 1; }
+    apply(player) {
+      player.lineWidthMult *= 0.45;
+      player.thinStack = (player.thinStack || 0) + 1;
+    },
+    revert(player) {
+      // Only revert if there is a stack to remove (should always be true)
+      if (player.thinStack > 0) {
+        player.lineWidthMult /= 0.45;
+        player.thinStack--;
+      }
+    }
   },
   {
     id: 'thick_trail',
@@ -278,8 +293,16 @@ const POWERUP_TYPES = [
     icon: '┃',
     duration: 8,
     draw(ctx, x, y, r) { drawVerticalBar(ctx, x, y, r, Math.max(4, r * 0.4)); },
-    apply(player) { player.lineWidthMult = 2.2; },
-    revert(player) { player.lineWidthMult = 1; }
+    apply(player) {
+      player.lineWidthMult *= 2.2;
+      player.thickStack = (player.thickStack || 0) + 1;
+    },
+    revert(player) {
+      if (player.thickStack > 0) {
+        player.lineWidthMult /= 2.2;
+        player.thickStack--;
+      }
+    }
   },
   {
     id: 'clear_trails',
@@ -298,9 +321,17 @@ const POWERUP_TYPES = [
     icon: '∴',
     duration: 8,
     draw(ctx, x, y, r) { drawHorizontalLine(ctx, x, y, r, true); },
-    apply(player) { player.gapFrequencyMult = 2.2; },
-    revert(player) { player.gapFrequencyMult = 1; }
-  }
+    apply(player) {
+      player.gapFrequencyMult *= 2.2;
+      player.gapFreqStack = (player.gapFreqStack || 0) + 1;
+    },
+    revert(player) {
+      if (player.gapFreqStack > 0) {
+        player.gapFrequencyMult /= 2.2;
+        player.gapFreqStack--;
+      }
+    }
+  },
 ];
 
 function getPowerupById(id) {
