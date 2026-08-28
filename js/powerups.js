@@ -201,6 +201,42 @@ const POWERUP_TYPES = [
   },
   {
     id: 'speed_down',
+    category: 'self',
+    label: 'Slow',
+    icon: '«',
+    duration: 6,
+    draw(ctx, x, y, r) { drawChevrons(ctx, x, y, r, -1); },
+    apply(player) {
+      player.speedMult *= 0.55;
+      player.speedDownStack = (player.speedDownStack || 0) + 1;
+    },
+    revert(player) {
+      if (player.speedDownStack > 0) {
+        player.speedMult /= 0.55;
+        player.speedDownStack--;
+      }
+    }
+  },
+  {
+    id: 'speed_up',
+    category: 'enemy',
+    label: 'Fast Enemies',
+    icon: '»',
+    duration: 6,
+    draw(ctx, x, y, r) { drawChevrons(ctx, x, y, r, 1); },
+    apply(player) {
+      player.speedMult *= 1.7;
+      player.speedUpStack = (player.speedUpStack || 0) + 1;
+    },
+    revert(player) {
+      if (player.speedUpStack > 0) {
+        player.speedMult /= 1.7;
+        player.speedUpStack--;
+      }
+    }
+  },
+  {
+    id: 'speed_down',
     category: 'enemy',
     label: 'Slow Enemies',
     icon: '«',
@@ -219,8 +255,18 @@ const POWERUP_TYPES = [
   },
   {
     id: 'turn_big',
-    category: 'enemy',
+    category: 'self',
     label: 'Wide Turns',
+    icon: '◠',
+    duration: 7,
+    draw(ctx, x, y, r) { drawWideArc(ctx, x, y, r); },
+    apply(player) { player.turnRateMult = 0.5; },
+    revert(player) { player.turnRateMult = 1; }
+  },
+  {
+    id: 'turn_big',
+    category: 'enemy',
+    label: 'Enemy Wide Turns',
     icon: '◠',
     duration: 7,
     draw(ctx, x, y, r) { drawWideArc(ctx, x, y, r); },
@@ -231,6 +277,16 @@ const POWERUP_TYPES = [
     id: 'turn_small',
     category: 'self',
     label: 'Sharp Turns',
+    icon: '◡',
+    duration: 7,
+    draw(ctx, x, y, r) { drawTightSpiral(ctx, x, y, r); },
+    apply(player) { player.turnRateMult = 1.9; },
+    revert(player) { player.turnRateMult = 1; }
+  },
+  {
+    id: 'turn_small',
+    category: 'enemy',
+    label: 'Enemy Sharp Turns',
     icon: '◡',
     duration: 7,
     draw(ctx, x, y, r) { drawTightSpiral(ctx, x, y, r); },
@@ -260,7 +316,7 @@ const POWERUP_TYPES = [
   {
     id: 'invert_controls',
     category: 'enemy',
-    label: 'Invert Controls',
+    label: 'Enemy Invert Controls',
     icon: '⇄',
     duration: 5,
     draw(ctx, x, y, r) { drawSwapArrows(ctx, x, y, r); },
@@ -271,6 +327,25 @@ const POWERUP_TYPES = [
     id: 'thin_trail',
     category: 'self',
     label: 'Thin Trail',
+    icon: '┆',
+    duration: 8,
+    draw(ctx, x, y, r) { drawVerticalBar(ctx, x, y, r, Math.max(1.5, r * 0.08)); },
+    apply(player) {
+      player.lineWidthMult *= 0.45;
+      player.thinStack = (player.thinStack || 0) + 1;
+    },
+    revert(player) {
+      // Only revert if there is a stack to remove (should always be true)
+      if (player.thinStack > 0) {
+        player.lineWidthMult /= 0.45;
+        player.thinStack--;
+      }
+    }
+  },
+  {
+    id: 'thin_trail',
+    category: 'enemy',
+    label: 'Enemy Thin Trail',
     icon: '┆',
     duration: 8,
     draw(ctx, x, y, r) { drawVerticalBar(ctx, x, y, r, Math.max(1.5, r * 0.08)); },
@@ -322,12 +397,30 @@ const POWERUP_TYPES = [
     duration: 8,
     draw(ctx, x, y, r) { drawHorizontalLine(ctx, x, y, r, true); },
     apply(player) {
-      player.gapFrequencyMult *= 2.2;
+      player.gapFrequencyMult *= 4.2;
       player.gapFreqStack = (player.gapFreqStack || 0) + 1;
     },
     revert(player) {
       if (player.gapFreqStack > 0) {
-        player.gapFrequencyMult /= 2.2;
+        player.gapFrequencyMult /= 4.2;
+        player.gapFreqStack--;
+      }
+    }
+  },
+  {
+    id: 'extra_gaps',
+    category: 'enemy',
+    label: 'Enemy Frequent Gaps',
+    icon: '∴',
+    duration: 8,
+    draw(ctx, x, y, r) { drawHorizontalLine(ctx, x, y, r, true); },
+    apply(player) {
+      player.gapFrequencyMult *= 4.2;
+      player.gapFreqStack = (player.gapFreqStack || 0) + 1;
+    },
+    revert(player) {
+      if (player.gapFreqStack > 0) {
+        player.gapFrequencyMult /= 4.2;
         player.gapFreqStack--;
       }
     }

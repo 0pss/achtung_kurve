@@ -40,6 +40,7 @@ class Player {
     this.speedUpStack = 0;
     this.speedDownStack = 0;
     this.gapFreqStack = 0;
+    this.powerupGraceEnd = 0;
 
     this.aliveSince = 0; // performance.now() timestamp when round started / respawned
   }
@@ -77,6 +78,7 @@ class Player {
     this.speedUpStack = 0;
     this.speedDownStack = 0;
     this.gapFreqStack = 0;
+    this.powerupGraceEnd = 0;
 
     this.aliveSince = performance.now();
   }
@@ -198,12 +200,26 @@ _updatePlayerEffects(player, now) {
   for (const effect of player.activeEffects) {
     if (effect.expiresAt !== null && now >= effect.expiresAt) {
       const widthBefore = player.lineWidth;
+      const id = effect.type.id;
+
       effect.type.revert(player);
+
+      // Determine grace duration on expiry
+      let graceMs = 0;
+      if (id === 'thick_trail') {
+        // 0.5 seconds base, plus extra per active thick stack
+        graceMs = 500 + (player.thickStack > 0 ? 500 : 0);
+      }  else if (id === 'speed_down') {
+        graceMs = 500 + (player.speedDownStack > 0 ? 500 : 0);
+      } 
+
+      if (graceMs > 0) {
+        player.powerupGraceEnd = now + graceMs;
+        console.log(`[${player.name}] ${id} expired, grace ${graceMs}ms`);
+      }
+
       if (player.lineWidth !== widthBefore) {
         this._closeCurrentSegment(player);
-        // Reset grace to avoid instant self‑collision when width reverts
-        player.aliveSince = performance.now();
-        //console.log(`[${player.name}] ${effect.type.id} expired, width ${widthBefore} → ${player.lineWidth}, grace reset`);
       }
     } else {
       stillActive.push(effect);
@@ -353,16 +369,23 @@ _applyPowerup(picker, type) {
   for (const target of targets) {
     const widthBefore = target.lineWidth;
     type.apply(target, this);
+
+    // Reset spawn grace (0.9s) as a fallback
+    target.aliveSince = now;
+
+    // Set powerup‑specific grace duration (in milliseconds)
+    let graceMs = 100; // default
+    if (type.id === 'thick_trail') graceMs = 750;
+    else if (type.id === 'speed_down') graceMs = 500;
+    target.powerupGraceEnd = now + graceMs;
+
     if (target.lineWidth !== widthBefore) {
-      // Close the current segment so new points go to a fresh segment
       this._closeCurrentSegment(target);
-      // Reset grace to avoid immediate self‑collision with the old segment
-      target.aliveSince = performance.now();
-      //console.log(`[${target.name}] Width changed from ${widthBefore} to ${target.lineWidth}, grace reset`);
     }
+
     if (type.duration > 0) {
-  target.activeEffects.push(new ActiveEffect(type, target, now + type.duration * 1000));
-}
+      target.activeEffects.push(new ActiveEffect(type, target, now + type.duration * 1000));
+    }
   }
 
   this.popups.push({
@@ -383,67 +406,110 @@ _applyPowerup(picker, type) {
     }
   }
 
-  _checkCollisions(now) {
-    for (const p of this.players) {
-      if (!p.alive) continue;
+_checkCollisions(now) {
+  for (const p of this.players) {
+    if (!p.alive) continue;
 
-      const inGrace = (now - p.aliveSince) / 1000 < CONFIG.SPAWN_GRACE_PERIOD;
+    const inGrace = (now - p.aliveSince) / 1000 < CONFIG.SPAWN_GRACE_PERIOD;
+    const inPostExpiryGrace = now < p.powerupGraceEnd;
 
-      // Wall collision
-      if (!p.ghostWalls) {
-        if (p.x < 0 || p.x > this.width || p.y < 0 || p.y > this.height) {
-          this._killPlayer(p);
-          continue;
-        }
+    // Wall collision
+    if (!p.ghostWalls) {
+      if (p.x < 0 || p.x > this.width || p.y < 0 || p.y > this.height) {
+        this._killPlayer(p);
+        continue;
       }
+    }
 
-      if (p.ghostTrails) continue;
-      if (inGrace) continue;
+    if (p.ghostTrails) continue;
+    if (inGrace || inPostExpiryGrace) {
+      if (inPostExpiryGrace) {
+        console.log(`[${p.name}] Collision skipped during post‑expiry grace (${(p.powerupGraceEnd - now).toFixed(0)}ms remaining)`);
+      }
+      continue;
+    }
 
-      // Trail collision: check against every player's trail, including own,
-      // but skip the most-recently-added points of one's own current segment
-      // (that's just the head itself, not a real hit).
-      const headX = p.x;
-      const headY = p.y;
-      const collideR = p.lineWidth * CONFIG.HEAD_RADIUS / 2;
+    const headX = p.x;
+    const headY = p.y;
+    const collideR = CONFIG.LINE_WIDTH * CONFIG.HEAD_RADIUS / 2;
 
-      let hit = false;
+    let hit = false;
+    let hitInfo = null;
 
-      for (const other of this.players) {
-        if (!other.alive && other !== p) continue; // dead players' trails still block? -> keep them as obstacles
-        for (const segment of other.trail) {
-          if (segment.gap) continue;
-          const pts = segment.points;
-          const isOwnCurrentSegment = (other === p && segment === p.currentSegment);
-          const skipFromEnd = isOwnCurrentSegment ? 6 : 0; // ignore last few points of own live segment
-          const upperBound = pts.length - 1 - skipFromEnd;
-          // Use the width THIS segment was actually drawn at, not other's
-          // current live width — otherwise a thick_trail/thin_trail pickup
-          // would retroactively resize the collision hitbox of trail drawn
-          // before the pickup, which could kill (or spare) a player based
-          // on width changes that happened after they were already past
-          // that point on the field.
-          const segLineWidth = segment.lineWidth !== undefined ? segment.lineWidth : CONFIG.LINE_WIDTH;
-          const threshold = collideR + segLineWidth / 2;
+    for (const other of this.players) {
+      if (!other.alive && other !== p) continue;
+      for (const segIdx of other.trail.keys()) {
+        const segment = other.trail[segIdx];
+        if (segment.gap) continue;
+        const pts = segment.points;
+        const isOwnCurrentSegment = (other === p && segment === p.currentSegment);
 
-          for (let i = 0; i < upperBound; i++) {
-            const a = pts[i];
-            const b = pts[i + 1];
-            if (distToSegmentSq(headX, headY, a.x, a.y, b.x, b.y) <= threshold * threshold) {
-              hit = true;
-              break;
+        let skipFromEnd = 0;
+        if (isOwnCurrentSegment && pts.length > 1) {
+            // Average step over last 30 points
+            const start = Math.max(0, pts.length - 30);
+            let totalDist = 0, count = 0;
+            for (let i = start; i < pts.length - 1; i++) {
+                const dx = pts[i+1].x - pts[i].x;
+                const dy = pts[i+1].y - pts[i].y;
+                totalDist += Math.sqrt(dx*dx + dy*dy);
+                count++;
             }
+            const avgStep = count > 0 ? totalDist / count : 1.5;
+            // Need to skip enough points so the head is safely away from trail
+            const safetyMargin = 10;
+            const neededDist = collideR + safetyMargin;
+            let skip = Math.ceil(neededDist / avgStep) + 3;
+            skipFromEnd = Math.min(skip, 30);
+        }
+
+        const upperBound = pts.length - 1 - skipFromEnd;
+        // If upperBound <= 0, skip this segment (all points would be skipped)
+        if (upperBound <= 0) continue;
+
+        const segLineWidth = segment.lineWidth !== undefined ? segment.lineWidth : CONFIG.LINE_WIDTH;
+        const threshold = collideR + segLineWidth / 2;
+
+        for (let i = 0; i < upperBound; i++) {
+          const a = pts[i];
+          const b = pts[i + 1];
+          const distSq = distToSegmentSq(headX, headY, a.x, a.y, b.x, b.y);
+          if (distSq <= threshold * threshold) {
+            hit = true;
+            hitInfo = {
+              player: p.name,
+              other: other.name,
+              isOwnCurrentSegment,
+              segIdx,
+              pointIdx: i,
+              skipFromEnd,
+              distSq,
+              thresholdSq: threshold * threshold,
+              dist: Math.sqrt(distSq),
+              threshold,
+              headX, headY,
+              a, b,
+              segLineWidth,
+              collideR,
+              lineWidthMult: p.lineWidthMult,
+              speedMult: p.speedMult,
+              activeEffects: p.activeEffects.map(e => e.type.id)
+            };
+            break;
           }
-          if (hit) break;
         }
         if (hit) break;
       }
+      if (hit) break;
+    }
 
-      if (hit) {
-        this._killPlayer(p);
-      }
+    if (hit) {
+      console.log(`%c[${p.name}] COLLISION DETECTED!`, 'color: red; font-weight: bold');
+      console.table(hitInfo);
+      this._killPlayer(p);
     }
   }
+}
 
   _killPlayer(player) {
     player.alive = false;
