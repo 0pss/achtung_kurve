@@ -305,7 +305,7 @@ const POWERUP_TYPES = [
   },
   {
     id: 'ghost_walls',
-    category: 'self',
+    category: 'global',
     label: 'Phase Through Walls',
     icon: '⬚',
     duration: 5,

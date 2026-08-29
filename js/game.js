@@ -139,13 +139,13 @@ class Game {
     const spawnRadius = Math.min(this.width, this.height) / 2 - margin;
 
     this.players.forEach((p, i) => {
-      const angle = (i / n) * Math.PI * 2 + Math.PI / 4;
-      const x = cx + Math.cos(angle) * spawnRadius * 0.55;
-      const y = cy + Math.sin(angle) * spawnRadius * 0.55;
+      //const angle = (i / n) * Math.PI * 2 + Math.PI / 4;
+      const x = Math.floor(Math.random() * this.width)//cx + Math.cos(angle) * spawnRadius * 0.55;
+      const y =  Math.floor(Math.random() * this.height)//cy + Math.sin(angle) * spawnRadius * 0.55;
       // Face tangentially (perpendicular to the line from center to spawn point)
       // rather than at the center itself — aiming at the center made every player
       // head directly toward each other and collide almost immediately.
-      const heading = angle + Math.PI / 2 + randRange(-0.3, 0.3);
+      const heading =  Math.floor(Math.random() * 2 * Math.PI)//
       p.resetForRound(x, y, heading);
     });
 
@@ -206,7 +206,7 @@ _updatePlayerEffects(player, now) {
 
       // Determine grace duration on expiry
       let graceMs = 0;
-      if (id === 'thick_trail') {
+      if (id === 'thick_trail' || id === 'thin_trail') {
         // 0.5 seconds base, plus extra per active thick stack
         graceMs = 500 + (player.thickStack > 0 ? 500 : 0);
       }  else if (id === 'speed_down') {
@@ -375,7 +375,7 @@ _applyPowerup(picker, type) {
 
     // Set powerup‑specific grace duration (in milliseconds)
     let graceMs = 100; // default
-    if (type.id === 'thick_trail') graceMs = 750;
+    if (type.id === 'thick_trail' || type.id === 'thin_trail') graceMs = 750;
     else if (type.id === 'speed_down') graceMs = 500;
     target.powerupGraceEnd = now + graceMs;
 
